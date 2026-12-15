@@ -1,10 +1,10 @@
 ﻿'use strict';
 const prefix='dalpi-'+self.registration.scope+'-';
-const version=prefix+'1';
-const files=['./','./index.html','./style.css','./parser.js','./app.js','./manifest.json','./icon192.png','./icon512.png'];
+const version=prefix+'3';
+const files=['./','./index.html','./style.css','./pako_inflate.min.js','./parser.js','./app.js','./manifest.json','./icon192.png','./icon512.png'];
 const assets=new Set(files.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('install',event=>{
- event.waitUntil(caches.open(version).then(cache=>cache.addAll(files)));
+ event.waitUntil(caches.open(version).then(cache=>cache.addAll(files.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))));
 });
 self.addEventListener('activate',event=>{
  event.waitUntil((async()=>{

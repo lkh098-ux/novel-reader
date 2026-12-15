@@ -48,7 +48,9 @@ function read(store,key){
 function write(...ops){
  return new Promise((ok,no)=>{
   const tx=db.transaction([...new Set(ops.map(x=>x[0]))],'readwrite');
-  tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error);
+  let cause;
+  tx.onerror=e=>{cause=e.target.error};
+  tx.oncomplete=()=>ok();tx.onabort=()=>no(cause||tx.error||Error('저장 트랜잭션 중단'));
   try{
    for(const [name,key,val] of ops){
     const s=tx.objectStore(name);
@@ -75,6 +77,7 @@ function library(){
   cover.style.setProperty('--h','hsl('+parseInt(b.id.slice(0,4),16)%360+' 28% 34%)');
   const info=el('div',b.title,'info'),meter=el('progress');
   meter.max=100;meter.value=pct(b);
+  if(b.fileName)info.append(el('small',b.fileName));
   info.append(el('small',b.format+' · '+pct(b)+'% · '+date(b.last)),meter);
   open.append(cover,info);
   const del=button('⋯',async()=>{
@@ -98,25 +101,62 @@ function showTab(name){
 for(const b of $('tabs').children)b.onclick=()=>showTab(b.dataset.tab);
 $('add').onclick=()=>$('files').click();
 let busy=false;
+function explain(err){
+ const hints={
+  QuotaExceededError:'기기 또는 사이트 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 시도하세요.',
+  VersionError:'저장소 버전이 다릅니다. 기존 앱과 탭을 닫고 최신 버전을 확인하세요.',
+  NotFoundError:'필요한 파일 또는 저장소를 찾지 못했습니다.',
+  DataCloneError:'브라우저에서 본문 또는 삽화를 저장할 수 없습니다.',
+  SecurityError:'브라우저의 사이트 저장 권한을 확인하세요.'
+ };
+ return [hints[err?.name],err?.message||String(err)].filter(Boolean).join(' · ');
+}
+function report(msg){$('report').textContent=msg}
 $('files').onchange=async e=>{
- if(busy)return;
- busy=true;
  const files=Array.from(e.target.files);e.target.value='';
- let count=0;const errors=[];
+ if(busy){toast('이전 파일 처리 중입니다. 완료 뒤 선택하세요');return}
+ if(!files.length)return;
+ busy=true;$('add').disabled=true;$('hero').disabled=true;
+ let count=0;
+ const messages=[];
  try{
   for(const f of files){
-   toast(f.name+' 불러오는 중');
+   let step='파서 로드';
+   const stage=s=>{step=s;report(f.name+' · '+s)};
    try{
-    const {id,title,format,text,toc,images}=await ReaderParser(f,prefs.encoding);
-    if(books.some(b=>b.id===id))throw Error('이미 등록된 파일');
-    const b={id,title,format,length:text.length,added:Date.now(),at:0,last:0,marks:[]};
+    stage(step);
+    if(typeof ReaderParser!=='function')throw Error('parser.js를 불러오지 못했습니다');
+    const {id,title,format,text,toc,images,warnings=[]}=await ReaderParser(f,prefs.encoding,stage);
+    stage('중복 확인');
+    const fileName=format==='EPUB'&&f.name.replace(/\.epub$/i,'')!==title?f.name:'';
+    const existing=await read('books',id);
+    if(existing){
+     if(fileName && !existing.fileName){
+      stage('파일명 저장');
+      existing.fileName=fileName;
+      await write(['books',id,existing]);
+      books=await read('books');library();
+     }
+     messages.push(f.name+' · 이미 책장에 있습니다 (등록 제목: '+existing.title+')');
+     continue;
+    }
+    const b={id,title,fileName,format,length:text.length,added:Date.now(),at:0,last:0,marks:[]};
+    stage('IndexedDB 저장');
     await write(['books',id,b],['content',id,{text,toc,images}]);
-    books.push(b);count++;library();
-   }catch(err){errors.push(f.name+' · '+err.message)}
+    count++;
+    stage('저장 완료 · 책장 갱신');
+    books.push(b);library();
+    const notes=warnings.slice(0,3);
+    if(warnings.length>3)notes.push('외 '+(warnings.length-3)+'건');
+    messages.push('✓ '+title+(fileName?' ('+fileName+')':'')+' · '+text.length.toLocaleString()+'자',...notes);
+   }catch(err){
+    messages.push('실패 · '+f.name+' ['+step+'] '+explain(err));
+   }
   }
- }finally{busy=false}
- toast(count+'권 추가 완료');
- if(errors.length)alert(errors.join('\n'));
+ }finally{
+  busy=false;$('add').disabled=false;$('hero').disabled=false;
+  report(count+' / '+files.length+'권 저장\n'+messages.join('\n'));
+ }
 };
 function control(key){
  const [name,min,max,step,unit]=fields[key],row=el('label',name);
@@ -461,21 +501,31 @@ async function init(){
  if(!isSecureContext)throw Error('HTTPS 또는 localhost에서 열어 주세요');
  db=await new Promise((ok,no)=>{
   const req=indexedDB.open('dalpi',1);
+  req.onblocked=()=>report('저장소 열기 대기 중 · 다른 달피 탭을 닫아 주세요');
   req.onupgradeneeded=()=>{for(const name of ['books','content','state'])req.result.createObjectStore(name)};
   req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
  });
+ db.onversionchange=()=>{db.close();$('add').disabled=true;report('저장소 버전 변경 · 앱을 다시 열어 주세요')};
+ for(const name of ['books','content','state']){
+  if(!db.objectStoreNames.contains(name))throw Error('저장소 스키마에 '+name+'이 없습니다');
+ }
  prefs={...defaults,...await read('state','prefs')};
  books=await read('books');settings();showTab('library');
+ if(typeof ReaderParser!=='function')report('파서 로드 실패 · parser.js를 확인하세요');
+ else{
+  $('add').disabled=false;
+  report(globalThis.pako?.Inflate?'':'pako_inflate.min.js 로드 실패 · DEFLATE 호환 모드를 사용할 수 없습니다');
+ }
  const active=await read('state','active');
  const recentBook=books.find(b=>b.id===active);
  if(recentBook)await openBook(recentBook);
  if('serviceWorker' in navigator){
   try{
-   await navigator.serviceWorker.register('./sw.js');
+   await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
    await navigator.serviceWorker.ready;
-   $('offline').textContent='● 오프라인 준비 완료';
+   $('offline').textContent='● 오프라인 준비 완료 · v3';
   }catch{$('offline').textContent='오프라인 준비 실패'}
  }
 }
-init().catch(err=>alert('시작 실패 · '+err.message));
+init().catch(err=>report('앱 초기화 실패 · '+explain(err)));
 

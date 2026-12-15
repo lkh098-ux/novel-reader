@@ -9,6 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon192.png">
 <link rel="stylesheet" href="style.css">
+<script defer src="./pako_inflate.min.js"></script>
 <script defer src="parser.js"></script>
 <script defer src="app.js"></script>
 </head>
@@ -16,8 +17,9 @@
 <main id="home">
 <header><strong><i data-icon="moon"></i> 달피</strong><small id="offline">기기 내 저장</small></header>
 <section id="library">
-<div class="row"><h1>내 책장</h1><button class="accent" id="add">＋ 책 추가</button></div>
-<input hidden type="file" multiple accept=".txt,.epub" id="files">
+<div class="row"><h1>내 책장</h1><button class="accent" id="add" disabled>＋ 책 추가</button></div>
+<input hidden type="file" multiple accept=".txt,.epub,text/plain,application/epub+zip,application/zip,application/octet-stream" id="files">
+<div id="report" role="status" style="white-space:pre-line;font-size:14px;margin-bottom:12px">v3 · 앱 준비 중입니다. 이 메시지가 계속 보이면 app.js 배포를 확인하세요.</div>
 <button id="hero"></button>
 <h2 id="count"></h2><div id="list"></div>
 </section>
